@@ -14,8 +14,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import org.example.wavrecorder.ui.theme.RecorderScreen
 import org.example.wavrecorder.ui.theme.WavRecorderTheme
 
 @OptIn(ExperimentalMaterial3Api::class)

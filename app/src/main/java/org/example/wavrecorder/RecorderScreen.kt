@@ -1,4 +1,4 @@
-package org.example.wavrecorder.ui.theme
+package org.example.wavrecorder
 
 import android.Manifest
 import android.content.pm.PackageManager
@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
-import org.example.wavrecorder.RecorderViewModel
 import java.io.File
 
 @Composable
@@ -37,17 +36,18 @@ fun RecorderScreen(
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
 
+    val isRecording = uiState is RecorderUiState.Recording
+    val isStopping = uiState is RecorderUiState.Stopping
+
     val startRecordingAction = {
         val file = File(context.cacheDir, "recording_${System.currentTimeMillis()}.wav")
-        viewModel.toggleRecording(file)
+        viewModel.startRecording(file)
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) {
-            startRecordingAction()
-        }
+        if (isGranted) startRecordingAction()
     }
 
     Column(
@@ -58,27 +58,26 @@ fun RecorderScreen(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = when {
-                uiState.isStopping -> "Finalizing WAV file..."
-                uiState.isRecording -> "Recording in progress"
-                else -> "Ready to record"
+            text = when (uiState) {
+                is RecorderUiState.Stopping -> "Finalizing WAV file..."
+                is RecorderUiState.Recording -> "Recording in progress"
+                is RecorderUiState.Idle -> "Ready to record"
+                is RecorderUiState.Error -> "Recording error"
             },
             style = MaterialTheme.typography.titleMedium,
-            color = if (uiState.isRecording) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.onSurface
+            color = when (uiState) {
+                is RecorderUiState.Recording, is RecorderUiState.Error -> MaterialTheme.colorScheme.error
+                else -> MaterialTheme.colorScheme.onSurface
             }
         )
 
         Spacer(modifier = Modifier.height(32.dp))
 
         Button(
-            enabled = !uiState.isStopping,
+            enabled = !isStopping,
             onClick = {
-                if (uiState.isRecording) {
-                    // Stopping doesn't need a new file or permission check
-                    viewModel.toggleRecording(File(context.cacheDir, "unused.wav"))
+                if (isRecording) {
+                    viewModel.stopRecording()
                 } else {
                     val hasPermission = ContextCompat.checkSelfPermission(
                         context,
@@ -93,14 +92,14 @@ fun RecorderScreen(
                 }
             },
             modifier = Modifier.size(120.dp),
-            shape = if (uiState.isRecording) RoundedCornerShape(24.dp) else CircleShape,
+            shape = if (isRecording) RoundedCornerShape(24.dp) else CircleShape,
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (uiState.isRecording) {
+                containerColor = if (isRecording) {
                     MaterialTheme.colorScheme.error
                 } else {
                     MaterialTheme.colorScheme.primary
                 },
-                contentColor = if (uiState.isRecording) {
+                contentColor = if (isRecording) {
                     MaterialTheme.colorScheme.onError
                 } else {
                     MaterialTheme.colorScheme.onPrimary
@@ -108,10 +107,10 @@ fun RecorderScreen(
             )
         ) {
             Text(
-                text = when {
-                    uiState.isStopping -> "Saving"
-                    uiState.isRecording -> "Stop"
-                    else -> "Record"
+                text = when (uiState) {
+                    is RecorderUiState.Stopping -> "Saving"
+                    is RecorderUiState.Recording -> "Stop"
+                    is RecorderUiState.Idle, is RecorderUiState.Error -> "Record"
                 },
                 style = MaterialTheme.typography.titleMedium
             )
@@ -119,22 +118,24 @@ fun RecorderScreen(
 
         Spacer(modifier = Modifier.height(24.dp))
 
-        uiState.error?.let { errorMsg ->
-            Text(
-                text = errorMsg,
-                color = MaterialTheme.colorScheme.error,
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-
-        uiState.savedFile?.let { file ->
-            if (!uiState.isRecording && !uiState.isStopping) {
+        when (val state = uiState) {
+            is RecorderUiState.Error -> {
                 Text(
-                    text = "Saved: ${file.name}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = state.message,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium
                 )
             }
+            is RecorderUiState.Idle -> {
+                state.lastSavedFile?.let { file ->
+                    Text(
+                        text = "Saved: ${file.name}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            RecorderUiState.Recording, RecorderUiState.Stopping -> Unit
         }
     }
 }

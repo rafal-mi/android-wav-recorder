@@ -25,23 +25,23 @@ class WavAudioRecorder(
     private var readThread: Thread? = null
     private val isRunning = AtomicBoolean(false)
 
-    private val _uiState = MutableStateFlow(RecorderUiState())
+    private val _uiState = MutableStateFlow<RecorderUiState>(RecorderUiState.Idle())
     val uiState: StateFlow<RecorderUiState> = _uiState.asStateFlow()
 
     @SuppressLint("MissingPermission")
     fun start(outputFile: File) {
-        if (isRunning.get() || _uiState.value.isStopping) return
+        if (isRunning.get() || _uiState.value is RecorderUiState.Stopping) return
 
         val bufferSize = AudioRecord.getMinBufferSize(sampleRate, channelConfig, audioFormat)
         if (bufferSize <= 0) {
-            _uiState.value = RecorderUiState(error = "Invalid buffer size: $bufferSize")
+            _uiState.value = RecorderUiState.Error("Invalid buffer size: $bufferSize")
             return
         }
 
         val recorder = AudioRecord(audioSource, sampleRate, channelConfig, audioFormat, bufferSize)
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             recorder.release()
-            _uiState.value = RecorderUiState(error = "AudioRecord init failed")
+            _uiState.value = RecorderUiState.Error("AudioRecord init failed")
             return
         }
 
@@ -49,25 +49,25 @@ class WavAudioRecorder(
             recorder.startRecording()
         } catch (e: IllegalStateException) {
             recorder.release()
-            _uiState.value = RecorderUiState(error = "Start failed: ${e.message}")
+            _uiState.value = RecorderUiState.Error("Start failed: ${e.message}")
             return
         }
 
         if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
             recorder.release()
-            _uiState.value = RecorderUiState(error = "Recorder failed to enter RECORDSTATE_RECORDING")
+            _uiState.value = RecorderUiState.Error("Recorder failed to enter RECORDSTATE_RECORDING")
             return
         }
 
         audioRecord = recorder
         isRunning.set(true)
-        _uiState.value = RecorderUiState(isRecording = true, savedFile = null, error = null)
+        _uiState.value = RecorderUiState.Recording
 
         readThread = Thread {
             var totalBytesWritten = 0L
             try {
                 FileOutputStream(outputFile).use { out ->
-                    out.write(ByteArray(44)) // Placeholder WAV header
+                    out.write(ByteArray(44))
 
                     val buffer = ByteArray(bufferSize)
                     while (isRunning.get()) {
@@ -77,26 +77,26 @@ class WavAudioRecorder(
                             totalBytesWritten += read
                         } else if (read < 0) {
                             isRunning.set(false)
-                            _uiState.value = RecorderUiState(error = "Read error: $read")
+                            _uiState.value = RecorderUiState.Error("Read error: $read")
                             break
                         }
                     }
                     out.flush()
                 }
                 writeWavHeader(outputFile, totalBytesWritten)
-                if (_uiState.value.error == null) {
-                    _uiState.value = RecorderUiState(isRecording = false, isStopping = false, savedFile = outputFile)
+                if (_uiState.value !is RecorderUiState.Error) {
+                    _uiState.value = RecorderUiState.Idle(lastSavedFile = outputFile)
                 }
             } catch (e: Exception) {
                 isRunning.set(false)
-                _uiState.value = RecorderUiState(error = "File error: ${e.message}")
+                _uiState.value = RecorderUiState.Error("File error: ${e.message}")
             }
         }.apply { start() }
     }
 
     suspend fun stop() {
         if (!isRunning.getAndSet(false)) return
-        _uiState.value = _uiState.value.copy(isRecording = false, isStopping = true)
+        _uiState.value = RecorderUiState.Stopping
 
         withContext(Dispatchers.IO) {
             readThread?.join(500)
@@ -113,10 +113,11 @@ class WavAudioRecorder(
             audioRecord = null
         }
 
-        _uiState.value = _uiState.value.copy(isStopping = false)
+        if (_uiState.value is RecorderUiState.Stopping) {
+            _uiState.value = RecorderUiState.Idle()
+        }
     }
 
-    /** Immediate non-suspending release for ViewModel.onCleared() */
     fun releaseImmediately() {
         isRunning.set(false)
         audioRecord?.apply {

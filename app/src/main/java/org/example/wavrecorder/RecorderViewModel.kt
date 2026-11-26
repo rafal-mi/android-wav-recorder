@@ -11,13 +11,13 @@ class RecorderViewModel : ViewModel() {
     private val recorder = WavAudioRecorder(audioSource = MediaRecorder.AudioSource.MIC)
     val uiState: StateFlow<RecorderUiState> = recorder.uiState
 
-    fun toggleRecording(outputFile: File) {
-        if (uiState.value.isRecording) {
-            viewModelScope.launch {
-                recorder.stop()
-            }
-        } else {
-            recorder.start(outputFile)
+    fun startRecording(outputFile: File) {
+        recorder.start(outputFile)
+    }
+
+    fun stopRecording() {
+        viewModelScope.launch {
+            recorder.stop()
         }
     }
 
@@ -26,4 +26,3 @@ class RecorderViewModel : ViewModel() {
         recorder.releaseImmediately()
     }
 }
-
